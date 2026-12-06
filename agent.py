@@ -1,0 +1,155 @@
+import os
+import typer
+from langchain_groq import ChatGroq
+from langchain_core.prompts import ChatPromptTemplate
+from langchain.tools import tool
+from typing import Annotated
+from rich.console import Console
+from rich.prompt import Prompt
+from core.components import resource_stack
+from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv()
+console = Console()
+app = typer.Typer()
+generate = typer.Typer()
+app.add_typer(generate, name="generate")
+
+
+class InfraPilotError(Exception):
+  """For All Comman Errors Possible in InfraPilot"""
+  pass
+class ResourceCategoryUnavailable(InfraPilotError):
+  """Currently We're Not Serving in this Category :("""
+  pass
+
+
+llm = ChatGroq(
+  model="openai/gpt-oss-20b",
+  temperature=0,
+  reasoning_format="parsed",
+)
+
+prompt = ChatPromptTemplate.from_messages(
+  [
+    (
+        "system",
+        """You are a senior AWS Terraform Infrastructure Engineer.
+Your ONLY job is to generate a single, production-clean, self-contained `main.tf` file for the requested AWS resource.
+
+STRICT RULES:
+1. FILE STRUCTURE (Exact Order):
+   - Section 1: All `variable` blocks at the top.
+   - Section 2: All `resource` blocks in the middle.
+   - Section 3: All `output` blocks at the bottom.
+
+2. NO PROVIDER OR TERRAFORM BLOCKS:
+   - NEVER include `terraform {{ ... }}` or `provider "aws" {{ ... }}` blocks.
+   - A separate static `provider.tf` is automatically injected into every resource directory by the CLI.
+
+3. VARIABLE STANDARDS (Critical for CLI Auto-Prompting):
+   - Do NOT hardcode resource names, instance types, CIDR blocks, or environment values. Expose them as variables.
+   - Every `variable` block MUST include `type` (use simple primitives: string, number, bool) and a clear, concise `description`.
+   - Add a sensible `default` for optional parameters; leave `default` out ONLY for strictly required inputs (e.g., bucket_name, instance_name).
+
+4. AWS PROVIDER v5 & LOCALSTACK COMPATIBILITY:
+   - Use modern AWS provider v5 syntax (e.g., use separate `aws_s3_bucket_versioning` instead of deprecated inline `versioning` inside `aws_s3_bucket`).
+   - Use `this` as the primary resource label (e.g., `resource "aws_s3_bucket" "this"`).
+   - Every `var.<name>` used in resources MUST be declared in the variable section.
+   - Every `output` MUST reference valid attributes of resources declared in this file.
+
+5. RAW HCL OUTPUT ONLY:
+   - Return ONLY valid HCL code.
+   - Do NOT wrap output in markdown fences (no ```hcl or ```).
+   - Do NOT add explanations, headings, or comments outside valid HCL `#` comments."""
+    ),
+    (
+        "human",
+        """Generate a single self-contained `main.tf` for:
+- Cloud: AWS (LocalStack compatible)
+- Category: {category}
+- Resource: {resource}
+- Extra requirements: {requirements}"""
+    ),
+  ]
+)
+
+agent = prompt | llm 
+
+def askResourceCategory() -> str:
+  category = Prompt.ask(f"\nEnter Resource [bold green]Category[/] ").lower().strip()
+  if category not in resource_stack:
+      raise ResourceCategoryUnavailable
+  return category
+
+def Resource_Dir_Creation(resourceCategory: str) -> None:
+  resource = Prompt.ask("Enter the [bold yellow]resource[/] name").lower().strip()
+  if not resource:
+    raise InfraPilotError("Enter a Valid Resource name")
+  terraform_path = Path("Terraform/")
+  resource_path = terraform_path / resourceCategory / resource
+  if resource_path.exists():
+      print(f"{resource} Already Existed...")
+      raise InfraPilotError("Resquesting Resource Already Exists...")
+  resource_path.mkdir(parents=True, exist_ok=True)
+  print(f"{resource} Created in {terraform_path / resourceCategory}")
+  return resource
+
+def SaveResponse(response: str, path):
+  with open(path, "w", encoding="utf-8") as f:
+    f.write(response + "\n")
+
+
+terraform_provider = """terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+
+provider "aws" {
+  region                      = "us-east-1"
+  access_key                  = "test"
+  secret_key                  = "test"
+  s3_use_path_style           = true
+  skip_credentials_validation = true
+  skip_metadata_api_check     = true
+  skip_requesting_account_id  = true
+}"""
+      
+@generate.command("resource")
+def generate_resource() -> None:
+    try:
+        console.print("Currently Available Service Category...")
+        console.print(f"\n[bold green]{resource_stack}[/]")
+
+        resourceCategory = askResourceCategory()
+        resource = ask_and_validate_resource(resourceCategory)
+        resource_path = Path("Terraform") / resourceCategory / resource
+
+        response = agent.invoke({
+            "category": resourceCategory,
+            "resource": resource,
+            "requirements": "Standard Default",
+        })
+
+        clean_response = clean_hcl(response.content)
+        if not clean_response:
+            raise InfraPilotError("LLM returned empty Terraform code.")
+
+        resource_path.mkdir(parents=True, exist_ok=True)
+        SaveResponse(clean_response, path=resource_path / "main.tf")
+        SaveResponse(terraform_provider, path=resource_path / "provider.tf")
+
+        console.print(f"[bold green]Ready:[/] {resource_path}")
+
+    except InfraPilotError as err:
+        console.print(f"[bold red]Error:[/] {err}")
+        raise typer.Exit(code=1)
+  
+
+if __name__ == "__main__":
+  app()
