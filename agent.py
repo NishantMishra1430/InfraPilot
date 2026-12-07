@@ -77,30 +77,6 @@ STRICT RULES:
 
 agent = prompt | llm 
 
-def askResourceCategory() -> str:
-  category = Prompt.ask(f"\nEnter Resource [bold green]Category[/] ").lower().strip()
-  if category not in resource_stack:
-      raise ResourceCategoryUnavailable
-  return category
-
-def Resource_Dir_Creation(resourceCategory: str) -> None:
-  resource = Prompt.ask("Enter the [bold yellow]resource[/] name").lower().strip()
-  if not resource:
-    raise InfraPilotError("Enter a Valid Resource name")
-  terraform_path = Path("Terraform/")
-  resource_path = terraform_path / resourceCategory / resource
-  if resource_path.exists():
-      print(f"{resource} Already Existed...")
-      raise InfraPilotError("Resquesting Resource Already Exists...")
-  resource_path.mkdir(parents=True, exist_ok=True)
-  print(f"{resource} Created in {terraform_path / resourceCategory}")
-  return resource
-
-def SaveResponse(response: str, path):
-  with open(path, "w", encoding="utf-8") as f:
-    f.write(response + "\n")
-
-
 terraform_provider = """terraform {
   required_providers {
     aws = {
@@ -119,7 +95,34 @@ provider "aws" {
   skip_metadata_api_check     = true
   skip_requesting_account_id  = true
 }"""
-      
+
+def askResourceCategory() -> str:
+  category = Prompt.ask(f"\nEnter Resource [bold yellow]Category[/] ").lower().strip()
+  if category not in resource_stack:
+      raise ResourceCategoryUnavailable(f"Category '{category}' is not supported.")
+  return category
+
+def SaveResponse(response: str, path):
+  with open(path, "w", encoding="utf-8") as f:
+    f.write(response + "\n")
+
+def ask_and_validate_resource(resourceCategory: str) -> str:
+  resource = Prompt.ask(f"Enter the [bold yellow]Resource[/] name: ").lower().strip()
+  if not resource or not resource.replace("_", "").replace("-", "").isalnum():
+    raise InfraPilotError("Invalid resource name. Use only letters, numbers, '-' or '_'.")
+  resource_path = Path("Terraform") / resourceCategory / resource
+  if resource_path.exists():
+    raise InfraPilotError("Requested Resource Already Exists...")
+  return resource
+
+def clean_hcl(text: str) -> str:
+  cleaned = text.strip()
+  if cleaned.startswith("```"):
+    cleaned = cleaned.split("\n", 1)[1] if "\n" in cleaned else ""
+  if cleaned.endswith("```"):
+    cleaned = cleaned.rsplit("```", 1)[0]
+  return cleaned.strip()
+
 @generate.command("resource")
 def generate_resource() -> None:
     try:
@@ -138,7 +141,7 @@ def generate_resource() -> None:
 
         clean_response = clean_hcl(response.content)
         if not clean_response:
-            raise InfraPilotError("LLM returned empty Terraform code.")
+            raise InfraPilotError("LLM returned empty Terraform code.")      
 
         resource_path.mkdir(parents=True, exist_ok=True)
         SaveResponse(clean_response, path=resource_path / "main.tf")
