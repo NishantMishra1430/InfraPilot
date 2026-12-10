@@ -1,3 +1,4 @@
+import pprint
 import os
 import typer
 from langchain_groq import ChatGroq
@@ -48,10 +49,11 @@ STRICT RULES:
    - NEVER include `terraform {{ ... }}` or `provider "aws" {{ ... }}` blocks.
    - A separate static `provider.tf` is automatically injected into every resource directory by the CLI.
 
-3. VARIABLE STANDARDS (Critical for CLI Auto-Prompting):
-   - Do NOT hardcode resource names, instance types, CIDR blocks, or environment values. Expose them as variables.
-   - Every `variable` block MUST include `type` (use simple primitives: string, number, bool) and a clear, concise `description`.
-   - Add a sensible `default` for optional parameters; leave `default` out ONLY for strictly required inputs (e.g., bucket_name, instance_name).
+3. GOLDEN PATH CONFIG vs VARIABLES (Critical):
+   - Write a COMPLETE, production-ready resource block with explicit secure defaults hardcoded directly in the resource (e.g., encryption enabled, modern volume/instance types like gp3, public access blocked, standard ManagedBy = "InfraPilot" tag).
+   - Expose ONLY the 2 to 4 truly deployment-specific inputs as `variable` blocks (e.g., name, size, environment, availability_zone). Do NOT create unnecessary variables for security/policy settings or map(string) tags.
+   - Use ONLY simple primitive variable types (`string`, `number`, `bool`).
+   - Add commented `# optional_arg = null` lines inside the resource block for common optional AWS arguments so the admin can easily enable or lock them statically later.
 
 4. AWS PROVIDER v5 & LOCALSTACK COMPATIBILITY:
    - Use modern AWS provider v5 syntax (e.g., use separate `aws_s3_bucket_versioning` instead of deprecated inline `versioning` inside `aws_s3_bucket`).
@@ -106,6 +108,15 @@ def SaveResponse(response: str, path):
   with open(path, "w", encoding="utf-8") as f:
     f.write(response + "\n")
 
+def update_resource_stack(category: str, resource: str) -> None:
+    if resource not in resource_stack[category]:
+        resource_stack[category].append(resource)
+        formatted = pprint.pformat(resource_stack, indent=2, sort_dicts=False)
+        Path("core/components.py").write_text(
+            f"resource_stack = {formatted}\n",
+            encoding="utf-8",
+        )
+
 def ask_and_validate_resource(resourceCategory: str) -> str:
   resource = Prompt.ask(f"Enter the [bold yellow]Resource[/] name: ").lower().strip()
   if not resource or not resource.replace("_", "").replace("-", "").isalnum():
@@ -146,7 +157,8 @@ def generate_resource() -> None:
         resource_path.mkdir(parents=True, exist_ok=True)
         SaveResponse(clean_response, path=resource_path / "main.tf")
         SaveResponse(terraform_provider, path=resource_path / "provider.tf")
-
+        update_resource_stack(resourceCategory, resource)
+        
         console.print(f"[bold green]Ready:[/] {resource_path}")
 
     except InfraPilotError as err:
