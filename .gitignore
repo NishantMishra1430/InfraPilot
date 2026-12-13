@@ -79,3 +79,5 @@ Thumbs.db
 *.tfstate.backup
 .minikube/
 .kube/config
+InfraDeployment/
+installation/
