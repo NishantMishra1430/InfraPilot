@@ -1,0 +1,12 @@
+.git
+.github
+.venv
+.env
+.localstack-volume
+__pycache__
+*.pyc
+*.tfstate*
+terraform.tfstate.d
+Terraform/**/.terraform
+InfraDeployment
+tests
