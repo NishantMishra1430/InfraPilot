@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "infrapilot"
+version = "0.1.0"
+description = "Deterministic Golden Path Platform Engineering CLI for Terraform"
+requires-python = ">=3.11"
+dependencies = [
+    "typer>=0.12.0",
+    "rich>=13.7.0",
+    "python-hcl2>=4.3.0",
+]
+
+[project.optional-dependencies]
+admin = [
+    "langchain-groq>=0.1.0",
+    "python-dotenv>=1.0.0",
+]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.6.0",
+]
+
+[project.scripts]
+infrapilot = "main:app"
+
+[tool.setuptools]
+py-modules = ["main", "agent"]
+packages = ["core"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
